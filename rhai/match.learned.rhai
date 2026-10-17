@@ -54,6 +54,9 @@ fn thresholds() {
     }
 }
 
+// Below this p_related a RELATE is mostly noise on the 2026-10-17 library.
+fn relate_floor() { 0.4 }
+
 // The direction head is ~96.5% right when |p - 0.5| > 0.3 (dev), ~90% overall.
 fn direction_margin() { 0.3 }
 
@@ -249,6 +252,11 @@ fn judge(ctx, a, b) {
     if p_same > best_p { return with_diag(defer(p_same, "learned: same leads below the merge threshold"), diag); }
     if best != "related" { return with_diag(distinct(), diag); }
     if is_provider_siblings(a, b) { return with_diag(provider_distinct(), diag); }
+    // 2026-10-17 library: relates are only trusted for tracks (artists got
+    // track kinds, release relates were sibling pressings), and the generic
+    // name guard applies here too (a "[crowd noise …]" intro hub).
+    if a.entry_type != "track" { return with_diag(distinct(), diag); }
+    if o[c.guard] > 0.0 || best_p < relate_floor() { return with_diag(distinct(), diag); }
 
     o = score(ctx, a, b, head_relation());
     let kind = "";
