@@ -60,15 +60,16 @@ fn relate_floor() { 0.4 }
 // The direction head is ~96.5% right when |p - 0.5| > 0.3 (dev), ~90% overall.
 fn direction_margin() { 0.3 }
 
-// The matcher and Jev open independently: either can be missing without
-// taking the other down. Without the matcher every pair comes out DISTINCT,
-// so report that loudly.
+// Without the matcher every pair would come out DISTINCT, silently leaving
+// new entries unlinked, so failing to open it fails init() and with it the
+// softmatch run (the host doesn't fall back for a throwing init()). Jev is
+// optional: without it DEFER verdicts stay deferred.
 fn init() {
     let ctx = #{};
     try {
         ctx = open_matcher();
     } catch (err) {
-        print("match.learned.rhai: matcher unavailable, every pair will be DISTINCT: " + err);
+        throw "match.learned.rhai: matcher unavailable: " + err;
     }
     import "jev" as jev;
     ctx.jev = jev::open(if "lib" in ctx { ctx.lib } else { () });
