@@ -362,7 +362,7 @@ def meanbest(S):
 FEATURE_NAMES = None
 
 
-def pair_features(a: View, b: View, cache):
+def pair_features(a: View, b: View, cache, translit=None):
     f = {}
     na = [n for _, n in a.names]
     nb = [n for _, n in b.names]
@@ -518,4 +518,97 @@ def pair_features(a: View, b: View, cache):
     f["year_delta"] = min((abs(x - y) for x in a.years for y in b.years), default=np.nan)
     f["rtype_equal"] = float(bool(a.rtypes & b.rtypes)) if a.rtypes and b.rtypes else np.nan
     f["type_id"] = float(["track", "artist", "release", "release_group"].index(a.type))
+
+    # v20 deterministic transliteration, dual-title, and "alarming diff" features
+    import translit as T
+    tr = translit if translit is not None else T.RustTransliterator()
+    cc_a = {artist_core(x) for x in a.artist_names}
+    cc_b = {artist_core(x) for x in b.artist_names}
+
+    def side_segs(raw_names, cores_set, cc):
+        all_s, dual_only = list(cores_set), set()
+        for raw in raw_names:
+            for seg in T.dual_segments(raw, cc):
+                if seg not in cores_set:
+                    dual_only.add(seg)
+                if seg not in all_s:
+                    all_s.append(seg)
+        rks, kata_pks, lat_pks, comps, toks, kanjis = set(), set(), set(), [], [], []
+        for seg in all_s:
+            rk = tr.romaji_key(seg)
+            if len(rk) >= 2:
+                rks.add(rk)
+            pk = T.phonetic_key(seg)
+            if pk:
+                if T.is_katakana_heavy(seg):
+                    kata_pks.add(pk)
+                elif T.is_latin_only(seg):
+                    lat_pks.add(pk)
+            comps.append(T.compact_alnum(seg))
+            toks.append(tr.content_tokens(seg, cc))
+            kanjis.append(T.kanji_set(seg))
+        return dual_only, rks, kata_pks, lat_pks, comps, toks, kanjis
+
+    da_only, rka, kpa, lpa, cmp_a, tok_a, knj_a = side_segs(na, ca_, cc_a)
+    db_only, rkb, kpb, lpb, cmp_b, tok_b, knj_b = side_segs(nb, cb_, cc_b)
+
+    core_exact = bool(ca_ & cb_)
+    dual_segment_exact = (not core_exact) and (
+        any(s in cb_ or s in db_only for s in da_only) or any(s in ca_ for s in db_only)
+    )
+    translit_exact = bool(rka & rkb)
+    katakana_phonetic_exact = bool((kpa & lpb) or (lpa & kpb))
+    exact_core_any = core_exact or dual_segment_exact or translit_exact or katakana_phonetic_exact
+    same_script = (ca >= 0.5) == (cb >= 0.5)
+    title_regime = 0.0 if exact_core_any else (1.0 if same_script else 2.0)
+
+    best_ratio = float("inf")
+    best_dist = best_ut_max = best_ut_sum = best_uk_max = np.nan
+    any_sub = any_inv = False
+    for ia, comp_a in enumerate(cmp_a):
+        if not comp_a:
+            continue
+        for ib, comp_b in enumerate(cmp_b):
+            if not comp_b:
+                continue
+            if comp_a != comp_b and ((len(comp_a) >= 2 and comp_a in comp_b) or (len(comp_b) >= 2 and comp_b in comp_a)):
+                any_sub = True
+            if T.is_token_order_inverted(tok_a[ia], tok_b[ib]):
+                any_inv = True
+            d = T.levenshtein(comp_a, comp_b)
+            ratio = d / max(len(comp_a), len(comp_b), 1)
+            if ratio < best_ratio:
+                best_ratio = ratio
+                best_dist = float(d)
+                sta, stb = set(tok_a[ia]), set(tok_b[ib])
+                ua, ub = len(sta - stb), len(stb - sta)
+                best_ut_max = float(max(ua, ub))
+                best_ut_sum = float(ua + ub)
+                uka, ukb = len(knj_a[ia] - knj_b[ib]), len(knj_b[ib] - knj_a[ia])
+                best_uk_max = float(max(uka, ukb))
+    if not np.isfinite(best_ratio):
+        best_ratio = np.nan
+
+    artist_enc = f["artist_enc_max"]
+    credit_overlap = bool(cc_a & cc_b) if (a.artist_names and b.artist_names) else False
+    artist_conflict = (
+        bool(a.artists) and bool(b.artists)
+        and not (a.artists & b.artists)
+        and not credit_overlap
+        and (np.isnan(artist_enc) or artist_enc < 0.75)
+    )
+
+    f["translit_exact"] = float(translit_exact)
+    f["katakana_phonetic_exact"] = float(katakana_phonetic_exact)
+    f["dual_segment_exact"] = float(dual_segment_exact)
+    f["exact_core_any"] = float(exact_core_any)
+    f["title_regime"] = title_regime
+    f["unmatched_tok_max"] = best_ut_max
+    f["unmatched_tok_sum"] = best_ut_sum
+    f["unmatched_kanji_max"] = best_uk_max
+    f["is_strict_substring"] = float(any_sub)
+    f["token_order_inverted"] = float(any_inv)
+    f["core_edit_dist"] = best_dist
+    f["core_edit_ratio"] = best_ratio
+    f["artist_conflict"] = float(artist_conflict)
     return f

@@ -30,6 +30,12 @@
 //            provider graph says derive from one original (see
 //            provider_siblings())
 //
+// Two passes (musiclib docs/plan-two-pass-softmatch.md, host sets ctx.phase):
+// "identity" scores entry pairs and keeps their MERGEs; a RELATE there only
+// nominates the pair, so the relation heads are skipped. "edition" rescores
+// each nominated pair of identity clusters as merged views and keeps the
+// RELATEs; refine() isn't called in it.
+//
 // Jev (rhai/jev.rhai, keep it next to this script): with TYPESAFE_API_KEY set
 // and libinference.so built with the `typesafe` feature (on by default), refine() sends
 // every DEFER pair to TypeSafe's Jev and uses its answer instead. Answers are
@@ -221,10 +227,13 @@ fn score(ctx, a, b, heads) {
 
 fn decide(ctx, a, b) {
     let v = judge(ctx, a, b);
-    // DISTINCT pairs never reach refine(), so their CSV rows are written here.
-    if "csv" in ctx && v.verdict == "distinct" { emit_row(ctx, a, b, v); }
+    // DISTINCT pairs and the edition pass never reach refine(), so their CSV
+    // rows are written here.
+    if "csv" in ctx && (v.verdict == "distinct" || phase(ctx) == "edition") { emit_row(ctx, a, b, v); }
     v
 }
+
+fn phase(ctx) { if type_of(ctx) == "map" && "phase" in ctx { ctx.phase } else { "" } }
 
 // The verdict. With a CSV open, it carries the model's outputs as `diag`.
 fn judge(ctx, a, b) {
@@ -258,6 +267,9 @@ fn judge(ctx, a, b) {
     // name guard applies here too (a "[crowd noise …]" intro hub).
     if a.entry_type != "track" { return with_diag(distinct(), diag); }
     if o[c.guard] > 0.0 || best_p < relate_floor() { return with_diag(distinct(), diag); }
+    if phase(ctx) == "identity" {
+        return with_diag(relate("derived_from", best_p, "learned v19: nominated", #{}), diag);
+    }
 
     o = score(ctx, a, b, head_relation());
     let kind = "";
@@ -354,6 +366,8 @@ fn refine(ctx, items) {
 //
 // One row per scored pair, for analysis: written from decide() for DISTINCT
 // pairs (in parallel) and from refine() for the rest, with the final verdict.
+// The edition pass writes all its rows from decide(); `phase` tells the
+// passes apart (its merged views list every member's sources).
 // Rows follow the scoring threads, not pair order. Pairs the host skips before
 // scoring (already linked, marked different, dedup barrier) have no row.
 // Quoting is rhai/csv.rhai (keep it next to this script).
@@ -363,7 +377,7 @@ fn csv_header() {
         "verdict", "kind", "confidence", "reason", "origin", "model_version", "metadata",
         "type", "entry_a", "title_a", "sources_a", "entry_b", "title_b", "sources_b",
         "p_same", "p_related", "p_sibling", "p_unrelated", "guard",
-        "p_sibling_structure", "p_a_derived", "rel_kind", "p_rel_kind",
+        "p_sibling_structure", "p_a_derived", "rel_kind", "p_rel_kind", "phase",
     ]
 }
 
@@ -376,7 +390,7 @@ fn emit_row(ctx, a, b, v) {
         if "metadata" in v { to_json(v.metadata) } else { () },
         a.entry_type, a.entry_id, a.title, csv_sources(a), b.entry_id, b.title, csv_sources(b),
         d.p_same, d.p_related, d.p_sibling, d.p_unrelated, d.guard,
-        d.p_sibling_structure, d.p_a_derived, d.kind, d.p_kind,
+        d.p_sibling_structure, d.p_a_derived, d.kind, d.p_kind, phase(ctx),
     ]));
 }
 

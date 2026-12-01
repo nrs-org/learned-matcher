@@ -12,12 +12,14 @@
 //! text. `prepare` builds many entries' sides at once, encoding all their new
 //! texts in one batch, and hands back handles for `score_views`.
 
+pub mod cross_encoder;
 pub mod encoder;
 pub mod features;
 pub mod gbdt;
 #[cfg(feature = "vulkan")]
 pub mod gpu;
 pub mod text;
+pub mod translit;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -25,21 +27,24 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 
+use cross_encoder::{CROSS_OUTPUTS, CrossEncoder, format_track_card};
 use encoder::TitleEncoder;
 use features::{
     Features, PairFacts, Side, View, build_view, pair_features, pair_features_sides, view_texts,
 };
 use gbdt::Gbdt;
+use translit::Transliterator;
 
 pub type Pair = (String, String);
 
 /// `outputs_heads` mask bits: the main classifier (`p_same` … `p_unrelated`)
-/// plus `guard`, and the relation heads (`p_sibling_structure`,
-/// `p_a_derived`, `p_kind_*`).
+/// plus `guard`, the relation heads (`p_sibling_structure`, `p_a_derived`,
+/// `p_kind_*`), and the v20 multi-head track cross-encoder (`ce_p_*`).
 pub const HEAD_MAIN: u32 = 1;
 pub const HEAD_RELATION: u32 = 2;
+pub const HEAD_CROSS: u32 = 4;
 
-/// Fixed part of the output row; `p_kind_<kind>` columns follow.
+/// Fixed part of the output row; `p_kind_<kind>` columns follow, then `EXTRA_DIAG_OUTPUTS`.
 pub const BASE_OUTPUTS: [&str; 7] = [
     "p_same",
     "p_related",
@@ -48,6 +53,20 @@ pub const BASE_OUTPUTS: [&str; 7] = [
     "guard",
     "p_sibling_structure",
     "p_a_derived",
+];
+
+/// Deterministic structural/transliteration diagnostics appended after `p_kind_*`
+/// and filled whenever `HEAD_MAIN` is requested.
+pub const EXTRA_DIAG_OUTPUTS: [&str; 9] = [
+    "title_regime",
+    "exact_core_any",
+    "artist_conflict",
+    "unmatched_tok_max",
+    "unmatched_kanji_max",
+    "is_strict_substring",
+    "same_release",
+    "position_conflict",
+    "m_xor_count",
 ];
 
 /// Model inputs as positions into the `Features` row.
@@ -104,9 +123,12 @@ pub struct Matcher {
     direction: Head,
     structure: Head,
     kinds: Vec<String>,
+    include_extra_diag: bool,
     output_names: Vec<String>,
     encoder: TitleEncoder,
     encoder_id: String,
+    translit: Transliterator,
+    cross_encoder: Option<CrossEncoder>,
     facts: HashMap<Pair, PairFacts>,
     /// Prepared entries; a handle is an index here.
     prepared: Vec<(Arc<View>, Side)>,
@@ -142,14 +164,18 @@ pub fn feature_layout() -> Vec<&'static str> {
     v.into_iter().map(|(n, _)| n).collect()
 }
 
-fn read_encoder_id(dir: &Path) -> Result<String> {
+fn read_manifest_meta(dir: &Path) -> Result<(String, bool)> {
     let path = dir.join("manifest.json");
     if !path.exists() {
-        return Ok(String::new());
+        return Ok((String::new(), false));
     }
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).context("reading manifest.json")?)?;
-    Ok(manifest["encoder"].as_str().unwrap_or_default().to_owned())
+    let enc = manifest["encoder"].as_str().unwrap_or_default().to_owned();
+    let v2 = manifest["schema"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("/2"));
+    Ok((enc, v2))
 }
 
 pub enum Score {
@@ -180,20 +206,31 @@ impl Matcher {
                 kinds.len()
             );
         }
-        let output_names = BASE_OUTPUTS
+        let (encoder_id, include_extra_diag) = read_manifest_meta(dir)?;
+        let cross_encoder = CrossEncoder::load_optional(dir)?;
+        let mut output_names: Vec<String> = BASE_OUTPUTS
             .iter()
             .map(|s| s.to_string())
             .chain(kinds.iter().map(|k| format!("p_kind_{k}")))
             .collect();
+        if include_extra_diag {
+            output_names.extend(EXTRA_DIAG_OUTPUTS.iter().map(|s| s.to_string()));
+        }
+        if cross_encoder.is_some() {
+            output_names.extend(CROSS_OUTPUTS.iter().map(|s| s.to_string()));
+        }
         Ok(Self {
             main,
             kind,
             direction: head("direction.txt")?,
             structure: head("structure.txt")?,
             kinds,
+            include_extra_diag,
             output_names,
             encoder: TitleEncoder::load(&dir.join("encoder"))?,
-            encoder_id: read_encoder_id(dir)?,
+            encoder_id,
+            translit: Transliterator::load_optional(dir)?,
+            cross_encoder,
             facts: HashMap::new(),
             prepared: Vec::new(),
             prepared_by_key: HashMap::new(),
@@ -207,6 +244,16 @@ impl Matcher {
 
     pub fn kinds(&self) -> &[String] {
         &self.kinds
+    }
+
+    /// Deterministic romaji / katakana-phonetic blocking keys for a raw title.
+    pub fn translit_keys(&self, title: &str) -> Vec<String> {
+        self.translit.blocking_keys(title)
+    }
+
+    /// Convert Japanese text (kanji+kana) to katakana reading via IPADIC.
+    pub fn to_kana(&self, text: &str) -> String {
+        self.translit.to_kana(text)
     }
 
     /// The encoder's identity from `manifest.json` ("" when the bundle has no
@@ -317,7 +364,7 @@ impl Matcher {
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
         self.embed(&refs)?;
         for (key, view) in fresh {
-            let side = Side::new(&view, &self.vectors);
+            let side = Side::new_with_translit(&view, &self.vectors, &self.translit);
             self.prepared_by_key.insert(key, self.prepared.len());
             self.prepared.push((view, side));
         }
@@ -389,7 +436,22 @@ impl Matcher {
         if va.typ != vb.typ {
             bail!("views of different types ({} vs {})", va.typ, vb.typ);
         }
-        Ok(self.outputs_heads(&va.typ, &self.features_of(a, b), heads))
+        let mut out = if heads & (HEAD_MAIN | HEAD_RELATION) != 0 {
+            self.outputs_heads(&va.typ, &self.features_of(a, b), heads)
+        } else {
+            vec![f64::NAN; self.output_names.len()]
+        };
+        if heads & HEAD_CROSS != 0
+            && va.typ == "track"
+            && let Some(ce) = &self.cross_encoder
+        {
+            let card_a = format_track_card(va);
+            let card_b = format_track_card(vb);
+            let ce_out = ce.score_pair_sym_fast(&card_a, &card_b)?;
+            let start = self.output_names.len() - CROSS_OUTPUTS.len();
+            out[start..].copy_from_slice(&ce_out);
+        }
+        Ok(out)
     }
 
     /// Output row (see `output_names`) from computed features.
@@ -402,6 +464,7 @@ impl Matcher {
     /// reads them for pairs the main head calls related.
     pub fn outputs_heads(&self, typ: &str, f: &Features, heads: u32) -> Vec<f64> {
         let mut out = vec![f64::NAN; self.output_names.len()];
+        let kind_end = BASE_OUTPUTS.len() + self.kinds.len();
         if heads & HEAD_MAIN != 0 {
             out[..4].copy_from_slice(&self.main.model.predict(&self.main.row(f, false)));
             let flag = |n: &str| f.get(n).is_some_and(|v| v > 0.0);
@@ -410,6 +473,11 @@ impl Matcher {
             } else {
                 0.0
             };
+            if self.include_extra_diag {
+                for (idx, name) in EXTRA_DIAG_OUTPUTS.iter().enumerate() {
+                    out[kind_end + idx] = f.get(name).unwrap_or(f64::NAN);
+                }
+            }
         }
         if heads & HEAD_RELATION != 0 {
             if typ == "track" {
@@ -420,7 +488,7 @@ impl Matcher {
             let d1 = self.direction.model.predict(&self.direction.row(f, false))[0];
             let d2 = self.direction.model.predict(&self.direction.row(f, true))[0];
             out[6] = (d1 + 1.0 - d2) / 2.0;
-            out[BASE_OUTPUTS.len()..]
+            out[BASE_OUTPUTS.len()..kind_end]
                 .copy_from_slice(&self.kind.model.predict(&self.kind.row(f, false)));
         }
         out

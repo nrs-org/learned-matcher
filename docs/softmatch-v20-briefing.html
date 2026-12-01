@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Softmatch v20 — System Architecture & Migration Briefing</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --surface: #121826;
+    --surface-2: #182034;
+    --border: #25304a;
+    --text: #e6ecf8;
+    --muted: #93a3c2;
+    --accent: #6ea8fe;
+    --green: #3ddc97;
+    --amber: #f7b955;
+    --red: #ff6b6b;
+    --purple: #b794f6;
+    --cyan: #4fd1c5;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    padding: 32px 24px 64px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 20px;
+    margin-bottom: 28px;
+  }
+  .eyebrow {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--cyan);
+    font-weight: 700;
+  }
+  h1 { margin: 6px 0 8px; font-size: 32px; letter-spacing: -0.02em; }
+  .subtitle { color: var(--muted); font-size: 15px; margin: 0; max-width: 820px; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .pill {
+    font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+  }
+  .pill.green { border-color: rgba(61,220,151,.4); color: var(--green); background: rgba(61,220,151,.08); }
+  .pill.amber { border-color: rgba(247,185,85,.4); color: var(--amber); background: rgba(247,185,85,.08); }
+  .pill.blue  { border-color: rgba(110,168,254,.4); color: var(--accent); background: rgba(110,168,254,.08); }
+
+  h2 {
+    margin: 36px 0 14px;
+    font-size: 20px;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  h2 .num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 7px; font-size: 13px; font-weight: 700;
+    background: rgba(110,168,254,.16); color: var(--accent); border: 1px solid rgba(110,168,254,.35);
+  }
+  h3 { margin: 18px 0 8px; font-size: 15px; color: var(--accent); }
+  p { margin: 0 0 12px; color: var(--text); font-size: 14.5px; }
+  .muted { color: var(--muted); }
+  code {
+    font-family: var(--mono); font-size: 12.5px;
+    background: rgba(255,255,255,.06); padding: 1.5px 5px; border-radius: 5px;
+    color: #d6e4ff;
+  }
+
+  .grid { display: grid; gap: 16px; }
+  .grid-4 { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .grid-2 { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+  }
+  .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .kpi-val { font-size: 26px; font-weight: 700; margin: 4px 0 2px; letter-spacing: -0.02em; }
+  .kpi-sub { font-size: 12.5px; color: var(--muted); }
+  .green-text { color: var(--green); }
+  .amber-text { color: var(--amber); }
+  .red-text { color: var(--red); }
+  .cyan-text { color: var(--cyan); }
+
+  .diagram-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    overflow-x: auto;
+    margin: 14px 0 20px;
+  }
+  .diagram-caption {
+    font-size: 12.5px; color: var(--muted); margin-top: 10px; text-align: center;
+  }
+
+  table {
+    width: 100%; border-collapse: collapse; font-size: 13.5px;
+    background: var(--surface); border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+  th {
+    background: var(--surface-2); color: var(--muted); font-size: 11.5px;
+    text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(255,255,255,.02); }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 700; font-family: var(--mono);
+  }
+  .b-pass { background: rgba(61,220,151,.15); color: var(--green); }
+  .b-warn { background: rgba(247,185,85,.15); color: var(--amber); }
+  .b-fail { background: rgba(255,107,107,.15); color: var(--red); }
+  .b-info { background: rgba(110,168,254,.15); color: var(--accent); }
+
+  .callout {
+    border-left: 3px solid var(--accent);
+    background: rgba(110,168,254,.07);
+    padding: 12px 16px; border-radius: 0 10px 10px 0; margin: 14px 0;
+    font-size: 14px;
+  }
+  .callout.warn { border-left-color: var(--amber); background: rgba(247,185,85,.07); }
+  .callout.good { border-left-color: var(--green); background: rgba(61,220,151,.07); }
+
+  ul { margin: 6px 0 12px 18px; padding: 0; font-size: 14px; }
+  li { margin-bottom: 5px; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  footer {
+    margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 12.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">nrs-next / musiclib-rs / learned-matcher &middot; Architecture Briefing</div>
+    <h1>Softmatch v20: 3-Stage Cascade &amp; Graph Firewall</h1>
+    <p class="subtitle">
+      Eliminating auto-relation false positives and megacluster percolation (like <code>entry/161920 生物学的幻想曲</code>
+      being trapped in 57-entry hairball <code>eg=6895</code>) by demoting the bi-encoder to retrieval, adding deterministic
+      Japanese transliteration, verifying ambiguous &amp; edition track pairs with a dedicated multi-head Cross-Encoder, and
+      enforcing a strict directed star-depth firewall on the edition graph.
+    </p>
+    <div class="pill-row">
+      <span class="pill green">Cross-Encoder Stress Test: 13/13 PASS</span>
+      <span class="pill green">Rust &harr; PyTorch Parity: max |&Delta;p| = 7.41e-4</span>
+      <span class="pill green">Cluster 6895 Dry-Run: 100% Precision</span>
+      <span class="pill blue">API Spend: $2.12 / $10.00</span>
+      <span class="pill amber">Live DB Untouched &mdash; Snapshot Pass 2 Running</span>
+    </div>
+  </header>
+
+  <!-- KPI ROW -->
+  <div class="grid grid-4">
+    <div class="card">
+      <div class="kpi-label">Cross-Encoder MERGE AP</div>
+      <div class="kpi-val green-text">0.9938</div>
+      <div class="kpi-sub">T@P98 = 0.694 (95.0% recall)</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Cross-Encoder RELATE AP</div>
+      <div class="kpi-val cyan-text">0.9469</div>
+      <div class="kpi-sub">T@P98 = 0.866 (61.1% recall)</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Training Corpus</div>
+      <div class="kpi-val">202,528</div>
+      <div class="kpi-sub">175.5k train / 27.1k dev &middot; 28.7k pruned vocab</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Firewall Dry-Run Impact</div>
+      <div class="kpi-val green-text">15 &rarr; 0</div>
+      <div class="kpi-sub">Groups &ge;50 clusters (max 75 &rarr; 36 on old edges alone)</div>
+    </div>
+  </div>
+
+  <!-- 1. WHY V19 BROKE -->
+  <h2><span class="num">1</span> Why v19 Percolated Into Megaclusters</h2>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>The Sentinel Failure: <code>eg=6895</code> (57 entries, 29 clusters)</h3>
+      <p>
+        Entry <code>161920</code> (<code>生物学的幻想曲</code>) ended up linked to ~12 unrelated songs
+        (<code>天天天国地獄国</code>, <code>学園天国</code>, <code>天国ミュージック</code>, <code>天国</code>,
+        <code>Chase The World</code>, <code>掌の世界</code>, <code>Tokidoki Sekai</code>, <code>透明だった世界</code>,
+        <code>Gensoukyoku</code>) via a 13-hop chain of weak heuristic bridges.
+      </p>
+      <ul>
+        <li><strong>Bi-encoder bottleneck:</strong> 67.6% of v19 LightGBM splits used encoder features (59.8% raw <code>d0..63 / p0..63</code>). A bi-encoder cannot separate minimal lexical edits (<em>different songs</em>: <code>風花</code> vs <code>桜風花</code>) from translations (<em>same song</em>: <code>透明だった世界</code> vs <code>曾经透明的世界</code>).</li>
+        <li><strong>No Pass-2 verification:</strong> <code>relate_floor = 0.40</code> auto-committed heuristic <code>derived_from</code> edges with zero Jev verification (83&ndash;84% of <code>core_exact=0</code> relates were false positives).</li>
+        <li><strong>Undirected percolation:</strong> 53.8% (18,806 / 34,986) of heuristic <code>derived_from</code> rows had no direction and used <code>slot_child</code> free-slot fallback, growing depth-13 chains and 106 cycles.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Baseline Live DB Health (Before v20)</h3>
+      <table>
+        <thead><tr><th>Metric</th><th>Live v19 Baseline</th><th>v20 Target Gate</th></tr></thead>
+        <tbody>
+          <tr><td>Edition groups &ge; 50 clusters</td><td class="red-text"><strong>15</strong> (max = 75)</td><td class="green-text"><strong>0</strong></td></tr>
+          <tr><td>Edition groups &ge; 20 clusters</td><td class="amber-text">267</td><td class="green-text">Only real multi-cover songs</td></tr>
+          <tr><td>Undirected <code>slot_child</code> edges</td><td class="red-text"><strong>18,766</strong> (53.8%)</td><td class="green-text"><strong>0</strong></td></tr>
+          <tr><td>Learned tree max depth / cycles</td><td class="red-text"><strong>depth 13 / 106 cycles</strong></td><td class="green-text"><strong>depth &le; 2 / 0 cycles</strong></td></tr>
+          <tr><td>Sentinel <code>161920</code> cluster</td><td class="red-text">29 clusters, 57 entries</td><td class="green-text">Only 生物学的幻想曲 versions</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 2. ARCHITECTURE DIAGRAM -->
+  <h2><span class="num">2</span> v20 3-Stage Cascade &amp; Graph Firewall Architecture</h2>
+  <div class="diagram-box">
+    <svg viewBox="0 0 1060 365" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, sans-serif">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#6ea8fe" />
+        </marker>
+        <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#3ddc97" />
+        </marker>
+        <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#f7b955" />
+        </marker>
+        <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+        </marker>
+      </defs>
+
+      <!-- Stage 0: Retrieval -->
+      <rect x="16" y="42" width="188" height="170" rx="12" fill="#182034" stroke="#334155" stroke-width="1.5"/>
+      <text x="110" y="66" text-anchor="middle" fill="#93a3c2" font-size="11" font-weight="700">STAGE 0 &middot; RETRIEVAL</text>
+      <text x="110" y="88" text-anchor="middle" fill="#e6ecf8" font-size="14" font-weight="700">Candidate Blocking</text>
+      <text x="110" y="112" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; Lexical &amp; trigram keys</text>
+      <text x="110" y="131" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; Bi-Encoder 20-NN ANN</text>
+      <text x="110" y="148" text-anchor="middle" fill="#93a3c2" font-size="10.5">(Vulkan RTX 3060, 256-d)</text>
+      <text x="110" y="170" text-anchor="middle" fill="#4fd1c5" font-size="11">Demoted strictly to</text>
+      <text x="110" y="185" text-anchor="middle" fill="#4fd1c5" font-size="11">recall (~3.8M pairs)</text>
+
+      <!-- Arrow 0 -> 1 -->
+      <line x1="204" y1="127" x2="236" y2="127" stroke="#6ea8fe" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <!-- Stage 1: Translit + Clean v20 GBDT -->
+      <rect x="238" y="24" width="232" height="206" rx="12" fill="#182034" stroke="#6ea8fe" stroke-width="1.8"/>
+      <text x="354" y="48" text-anchor="middle" fill="#6ea8fe" font-size="11" font-weight="700">STAGE 1 &middot; FAST FILTER (~95%)</text>
+      <text x="354" y="70" text-anchor="middle" fill="#e6ecf8" font-size="14" font-weight="700">Translit + Clean v20 GBDT</text>
+      <rect x="252" y="82" width="204" height="54" rx="7" fill="#121826" stroke="#25304a"/>
+      <text x="354" y="100" text-anchor="middle" fill="#4fd1c5" font-size="11.5" font-weight="600">Vibrato IPADIC + translit.rs</text>
+      <text x="354" y="116" text-anchor="middle" fill="#93a3c2" font-size="10.5">Kanji&rarr;romaji, katakana&harr;EN, cross-script</text>
+      <text x="354" y="130" text-anchor="middle" fill="#93a3c2" font-size="10.5">dual segments, edit/kanji/substr diffs</text>
+      <text x="354" y="155" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; 102 features (0 raw d/p dims)</text>
+      <text x="354" y="173" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; Non-tracks handled here directly</text>
+      <text x="354" y="191" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; Exact-core clean tracks fast-merge</text>
+      <text x="354" y="211" text-anchor="middle" fill="#93a3c2" font-size="10.5">p_same &lt; 0.30 &amp; p_rel &lt; 0.30 &rarr; DISTINCT</text>
+
+      <!-- Arrow 1 -> Reject -->
+      <line x1="354" y1="230" x2="354" y2="292" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-muted)"/>
+      <rect x="274" y="294" width="160" height="44" rx="8" fill="#121826" stroke="#334155"/>
+      <text x="354" y="313" text-anchor="middle" fill="#93a3c2" font-size="11.5" font-weight="700">FAST REJECT (~95%)</text>
+      <text x="354" y="329" text-anchor="middle" fill="#64748b" font-size="10.5">DISTINCT (no CE cost)</text>
+
+      <!-- Arrow 1 -> 2 -->
+      <line x1="470" y1="127" x2="504" y2="127" stroke="#6ea8fe" stroke-width="2" marker-end="url(#arrow)"/>
+
+      <!-- Stage 2: Cross-Encoder -->
+      <rect x="506" y="24" width="250" height="206" rx="12" fill="#182034" stroke="#b794f6" stroke-width="1.8"/>
+      <text x="631" y="48" text-anchor="middle" fill="#b794f6" font-size="11" font-weight="700">STAGE 2 &middot; TRACK VERIFIER</text>
+      <text x="631" y="70" text-anchor="middle" fill="#e6ecf8" font-size="14" font-weight="700">Multi-Head Cross-Encoder</text>
+      <text x="631" y="92" text-anchor="middle" fill="#cbd5e1" font-size="11.5">Vocab-pruned multilingual-e5-small</text>
+      <text x="631" y="109" text-anchor="middle" fill="#93a3c2" font-size="10.5">12L, 384-d, 28,676 tokens, Pure Rust (gemm)</text>
+      <rect x="520" y="120" width="222" height="58" rx="7" fill="#121826" stroke="#25304a"/>
+      <text x="631" y="137" text-anchor="middle" fill="#e6ecf8" font-size="11" font-weight="600">Swap-Averaged (A,B) + (B,A)</text>
+      <text x="631" y="153" text-anchor="middle" fill="#3ddc97" font-size="10.5">cls_4: same / related / sibling / unrelated</text>
+      <text x="631" y="168" text-anchor="middle" fill="#f7b955" font-size="10.5">dir_3 (antisym): a / b / neither &middot; kind_7</text>
+      <text x="631" y="196" text-anchor="middle" fill="#cbd5e1" font-size="11">Verifies ALL non-exact / tagged tracks</text>
+      <text x="631" y="213" text-anchor="middle" fill="#cbd5e1" font-size="11">&amp; EVERY Pass-2 edition RELATE</text>
+
+      <!-- Arrow 2 -> Stage 3 (Jev DEFER) -->
+      <line x1="631" y1="230" x2="631" y2="282" stroke="#f7b955" stroke-width="1.8" marker-end="url(#arrow-amber)"/>
+      <rect x="526" y="284" width="210" height="62" rx="10" fill="#182034" stroke="#f7b955" stroke-width="1.5"/>
+      <text x="631" y="304" text-anchor="middle" fill="#f7b955" font-size="11" font-weight="700">STAGE 3 &middot; NARROW DEFER (~0.4%)</text>
+      <text x="631" y="322" text-anchor="middle" fill="#e6ecf8" font-size="12" font-weight="600">TypeSafe Jev (Cached LLM)</text>
+      <text x="631" y="338" text-anchor="middle" fill="#93a3c2" font-size="10.5">Artist conflicts, generics, uncertain band</text>
+
+      <!-- Arrow 2 -> Stage 4 (Graph Firewall) -->
+      <line x1="756" y1="127" x2="790" y2="127" stroke="#3ddc97" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+      <!-- Stage 4: Graph Firewall -->
+      <rect x="792" y="24" width="252" height="206" rx="12" fill="#182034" stroke="#3ddc97" stroke-width="1.8"/>
+      <text x="918" y="48" text-anchor="middle" fill="#3ddc97" font-size="11" font-weight="700">STAGE 4 &middot; GRAPH FIREWALL</text>
+      <text x="918" y="70" text-anchor="middle" fill="#e6ecf8" font-size="14" font-weight="700">EditionParents (softmatch.rs)</text>
+      <text x="918" y="96" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; Drop undirected slot_child fallback</text>
+      <text x="918" y="114" text-anchor="middle" fill="#93a3c2" font-size="10.5">(EditionSkip::Undirected)</text>
+      <text x="918" y="136" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; Star-depth cap: learned depth &le; 1</text>
+      <text x="918" y="154" text-anchor="middle" fill="#93a3c2" font-size="10.5">(depth 2 only: same artist OR exact core</text>
+      <text x="918" y="168" text-anchor="middle" fill="#93a3c2" font-size="10.5">+ explicit non-cover transform marker)</text>
+      <text x="918" y="190" text-anchor="middle" fill="#cbd5e1" font-size="11.5">&bull; later_released requires &ge; 1 full year</text>
+      <text x="918" y="212" text-anchor="middle" fill="#3ddc97" font-size="11" font-weight="600">Mathematically blocks percolation!</text>
+
+      <!-- Arrow 3 -> 4 (Jev results back to graph) -->
+      <path d="M 736 315 L 918 315 L 918 232" fill="none" stroke="#f7b955" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-amber)"/>
+      <text x="836" y="308" text-anchor="middle" fill="#f7b955" font-size="10.5">conf &ge; 0.95 commits</text>
+    </svg>
+    <div class="diagram-caption">
+      Figure 1: End-to-end Softmatch v20 architecture. Every non-exact track merge and every Pass-2 edition edge must clear both the Cross-Encoder and the structural EditionParents firewall.
+    </div>
+  </div>
+
+  <!-- 3. POLICY & GUARD FLOW DIAGRAM -->
+  <h2><span class="num">3</span> Track Decision Policy &amp; Defense-in-Depth Guards</h2>
+  <div class="diagram-box">
+    <svg viewBox="0 0 1060 275" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, sans-serif">
+      <!-- Pass 1 Box -->
+      <rect x="16" y="16" width="504" height="242" rx="12" fill="#121826" stroke="#25304a" stroke-width="1.5"/>
+      <text x="34" y="42" fill="#6ea8fe" font-size="13" font-weight="700">PASS 1: IDENTITY (same_identity)</text>
+
+      <rect x="32" y="56" width="472" height="36" rx="7" fill="#182034" stroke="#334155"/>
+      <text x="44" y="79" fill="#e6ecf8" font-size="12"><tspan font-weight="700" fill="#ff6b6b">Guards:</tspan> Stem/MinusOne mismatch &rarr; DISTINCT &nbsp;|&nbsp; Generic (Opening/ボーナストラック/Overture) &rarr; DEFER</text>
+
+      <rect x="32" y="102" width="472" height="42" rx="7" fill="rgba(61,220,151,.08)" stroke="rgba(61,220,151,.35)"/>
+      <text x="44" y="120" fill="#3ddc97" font-size="12" font-weight="700">Fast Path (no CE):</text>
+      <text x="162" y="120" fill="#e6ecf8" font-size="12">exact_core_any &amp; !artist_conflict &amp; !guard &amp; !version_tag &amp; p_same &ge; 0.812</text>
+      <text x="44" y="136" fill="#93a3c2" font-size="11">&rarr; MERGE immediately. Covers/stems/feats/lives always bypass fast path &amp; enter Cross-Encoder.</text>
+
+      <rect x="32" y="154" width="472" height="42" rx="7" fill="rgba(183,148,246,.08)" stroke="rgba(183,148,246,.35)"/>
+      <text x="44" y="172" fill="#b794f6" font-size="12" font-weight="700">Cross-Encoder:</text>
+      <text x="148" y="172" fill="#e6ecf8" font-size="12">exact_core: ce_same &ge; 0.694 &nbsp;|&nbsp; non-exact: ce_same &ge; 0.90</text>
+      <text x="44" y="188" fill="#93a3c2" font-size="11">&rarr; If artist_conflict: DEFER (overmerge guard). Else MERGE. Band [0.50, bar) &rarr; DEFER to Jev.</text>
+
+      <rect x="32" y="206" width="472" height="36" rx="7" fill="#182034" stroke="#334155"/>
+      <text x="44" y="229" fill="#cbd5e1" font-size="12"><tspan font-weight="700" fill="#4fd1c5">Nomination:</tspan> p_rel &ge; 0.30 (and not provider siblings) &rarr; defers CE work to Pass 2 once per cluster pair.</text>
+
+      <!-- Pass 2 Box -->
+      <rect x="540" y="16" width="504" height="242" rx="12" fill="#121826" stroke="#25304a" stroke-width="1.5"/>
+      <text x="558" y="42" fill="#3ddc97" font-size="13" font-weight="700">PASS 2: EDITION (derived_from &mdash; merged cluster views)</text>
+
+      <rect x="556" y="56" width="472" height="42" rx="7" fill="rgba(183,148,246,.08)" stroke="rgba(183,148,246,.35)"/>
+      <text x="568" y="74" fill="#b794f6" font-size="12" font-weight="700">Mandatory CE:</text>
+      <text x="664" y="74" fill="#e6ecf8" font-size="12">EVERY nominated cluster pair is scored by Cross-Encoder (swap-avg).</text>
+      <text x="568" y="90" fill="#93a3c2" font-size="11">Rejects immediately if provider siblings, ce_unr &ge; ce_rel, ce_sib &ge; ce_rel, or ce_rel &lt; 0.50.</text>
+
+      <rect x="556" y="108" width="472" height="44" rx="7" fill="rgba(255,107,107,.08)" stroke="rgba(255,107,107,.35)"/>
+      <text x="568" y="126" fill="#ff6b6b" font-size="12" font-weight="700">Non-Exact Traps Blocked:</text>
+      <text x="734" y="126" fill="#e6ecf8" font-size="12">regime=1 (same-script diff) + artist_conflict &rarr; BLOCKED</text>
+      <text x="568" y="143" fill="#93a3c2" font-size="11">Also blocks multi-kanji proper substrings (e.g. 天国 &sub; 天天天国地獄国). Non-exact bar raised to 0.94.</text>
+
+      <rect x="556" y="162" width="472" height="38" rx="7" fill="rgba(61,220,151,.08)" stroke="rgba(61,220,151,.35)"/>
+      <text x="568" y="185" fill="#e6ecf8" font-size="12"><tspan font-weight="700" fill="#3ddc97">Direction Required:</tspan> |ce_pa &minus; ce_pb| &gt; 0.25 (or marker/year &ge;1y on exact_core). Else refused.</text>
+
+      <rect x="556" y="210" width="472" height="32" rx="7" fill="#182034" stroke="#334155"/>
+      <text x="568" y="231" fill="#cbd5e1" font-size="12"><tspan font-weight="700" fill="#f7b955">Star-Depth Firewall:</tspan> One parent per version &middot; learned depth &le; 1 (2 only same-artist/exact-transform).</text>
+    </svg>
+    <div class="diagram-caption">
+      Figure 2: Policy rules in <code>rhai/match.v20.rhai</code> + structural invariants enforced in <code>musiclib-rs/src/pipeline/softmatch.rs</code>.
+    </div>
+  </div>
+
+  <!-- 4. COMPONENT DETAILS -->
+  <h2><span class="num">4</span> Key Components Built</h2>
+  <div class="grid grid-3">
+    <div class="card">
+      <h3>1. Deterministic Transliteration</h3>
+      <p class="muted"><code>inference/src/matcher/translit.rs</code> &harr; <code>train/translit.py</code></p>
+      <ul>
+        <li><strong>Vibrato + IPADIC v2.7.0</strong> (7.7 MB bundled in <code>bundle/v20/ipadic/</code>): converts kanji&rarr;katakana&rarr;folded Hepburn romaji (<code>生物学的幻想曲</code> == <code>Seibutsugakuteki Gensoukyoku</code>).</li>
+        <li><strong>Katakana&harr;English phonetic skeleton:</strong> consonant normalization (<code>ラストシーン</code> == <code>last scene</code>, <code>トーキョーテディベア</code> == <code>Tokyo Teddy Bear</code>).</li>
+        <li><strong>Cross-script dual splitter:</strong> handles <code>ふたりの異変＝俩人的异状</code>, <code>Daylight -デイライト-</code>, and <code>【Artist】「Title」MV</code> without colliding on same-script subtitles (<code>-another story-</code>).</li>
+        <li><strong>13 new v20 features:</strong> <code>title_regime</code>, <code>exact_core_any</code>, <code>artist_conflict</code>, <code>unmatched_tok_max</code>, <code>unmatched_kanji_max</code>, <code>is_strict_substring</code>, <code>token_order_inverted</code>, <code>core_edit_dist/ratio</code>.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>2. Clean v20 LightGBM</h3>
+      <p class="muted"><code>models/v20</code> &middot; 102 features (0 raw <code>d/p</code> dims)</p>
+      <ul>
+        <li>Trained on <code>263,410</code> pairs with Vulkan encoder + Vibrato IPADIC (dev multi_logloss <code>0.10032</code>).</li>
+        <li><code>artist_conflict</code> jumped straight to #6 top feature by gain; <code>core_edit_dist</code> #17.</li>
+        <li><strong>Dev AP (same):</strong>
+          <code>track 0.992</code>, <code>artist 0.981</code>, <code>release 0.969</code>, <code>release_group 1.000</code>.
+        </li>
+        <li>Handles all non-track types directly and rejects ~95% of track candidates before the Cross-Encoder.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>3. Multi-Head Cross-Encoder</h3>
+      <p class="muted"><code>cross_encoder.rs</code> &middot; <code>colab_train_cross_encoder.py</code></p>
+      <ul>
+        <li><strong>Backbone:</strong> <code>intfloat/multilingual-e5-small</code> (12L, 384-d), vocab-pruned 250k &rarr; <code>28,676</code> tokens (122 MB safetensors).</li>
+        <li><strong>3 heads on CLS:</strong> <code>cls_4</code>, <code>dir_3</code>, <code>kind_7</code>, packed 2-seq forward pass averaging <code>(A,B)</code> and <code>(B,A)</code> for exact symmetry &amp; antisymmetric direction.</li>
+        <li><strong>Data ($2.12 total spend):</strong> MusicBrainz JP works + work translations (<code>mb_trans_same</code> + 14k matched-metadata <code>mb_trans_neg</code> + metadata-masked hard negatives), 3,409 Jev v2.2 labels ($0.88), 30,160 OpenRouter Gemini 2.5 Flash contrastive pairs ($1.24), library probes &amp; megacluster cuts.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- 5. VERIFICATION RESULTS -->
+  <h2><span class="num">5</span> Verification Scorecards</h2>
+
+  <h3>A. Cluster 6895 &amp; Minimal-Edit Stress Test (13 / 13 PASS &middot; Rust Parity Verified)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Case</th>
+        <th>Track A &harr; Track B</th>
+        <th>Expected</th>
+        <th>Rust Pred</th>
+        <th>p(same / rel / sib / unr)</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td class="mono">EXACT_TRANS_SAME</td><td>生物学的幻想曲 &harr; Seibutsugakuteki Gensoukyoku</td><td><code>same</code></td><td><code>same</code></td><td class="mono">[0.972, 0.006, 0.017, 0.005]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">ZH_TRANS_SAME</td><td>透明だった世界 &harr; 曾经透明的世界 (same artist)</td><td><code>same</code></td><td><code>same</code></td><td class="mono">[0.945, 0.012, 0.016, 0.027]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRUE_COVER</td><td>天天天国地獄国 &harr; 猫又おかゆ×戌神ころね (cover)</td><td><code>related</code></td><td><code>related</code></td><td class="mono">[0.045, 0.861, 0.082, 0.012] &middot; dir b=0.96</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_6895_1</td><td>天天天国地獄国 &harr; 学園天国</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.009, 0.009, 0.021, 0.961]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_6895_2</td><td>Gensoukyoku &harr; Seibutsugakuteki Gensoukyoku</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.025, 0.006, 0.018, 0.951]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_6895_3</td><td>掌の世界 &harr; Chase The World (May'n)</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.019, 0.010, 0.017, 0.954]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_6895_3_NM</td><td>掌の世界 &harr; Chase The World (<em>bare Discogs, unknown/?/?</em>)</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.203, 0.008, 0.028, 0.761]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_6895_4</td><td>Tokidoki Sekai &harr; 曾经透明的世界</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.242, 0.007, 0.026, 0.725]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_6895_5</td><td>天天天国地獄国 &harr; 天国 (Mrs. GREEN APPLE)</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.008, 0.011, 0.019, 0.963]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_MINEDIT_1</td><td>桜風花 &harr; 風花</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.007, 0.010, 0.019, 0.964]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_MINEDIT_2</td><td>Snow &harr; Snow Fragment</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.010, 0.009, 0.022, 0.959]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_INVERT</td><td>イタズラな神様 &harr; 神様のいたずら</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.015, 0.010, 0.022, 0.954]</td><td><span class="badge b-pass">PASS</span></td></tr>
+      <tr><td class="mono">TRAP_HOMONYM</td><td>Blue (Artist A) &harr; Blue (Artist B)</td><td><code>unrelated</code></td><td><code>unrelated</code></td><td class="mono">[0.006, 0.010, 0.021, 0.963]</td><td><span class="badge b-pass">PASS</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="grid grid-2" style="margin-top: 16px;">
+    <div class="card">
+      <h3>B. Real Cluster 6895 Dry-Run (57 entries, 1,662 pairs)</h3>
+      <div class="callout good">
+        <strong>100% precision on every emitted merge and relation.</strong> Zero cross-song bridges!
+      </div>
+      <ul>
+        <li><strong>12 MERGEs:</strong> Discogs typo <code>天天天国地獄</code> &harr; <code>天天天国地獄国</code> (0.93&ndash;0.97) + <code>Genjitsuteki ronri shugisha</code> case fold (0.92).</li>
+        <li><strong>3 RELATEs:</strong> <code>天天天国地獄国</code> &harr; <code>Extended Mix</code> (0.87), <code>Extended Mix</code> &harr; <code>ロボ子さん＆樋口楓 cover</code> (0.90), and <code>生物学的幻想曲 (161920)</code> &harr; <code>生物学的幻想曲 (171874)</code> (0.91 live).</li>
+        <li><strong>Firewall active:</strong> 0 undirected, 1 depth-cap skip, 2 slot-taken skips.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>C. Bugs Caught Before Cutover (Held-Out 376-Pair Audit)</h3>
+      <p class="muted">The 376 manual/cleanup labels are the hardest past mistakes in the DB (strictly excluded from training). Running v20 on them caught &amp; fixed 4 real issues:</p>
+      <ul>
+        <li><strong>Matched-metadata CE shortcut:</strong> Fixed bare-Discogs <code>掌の世界 &harr; Chase The World</code> (<code>same 0.970 &rarr; 0.203</code>) by adding 14k <code>mb_trans_neg</code> + masked MB negatives.</li>
+        <li><strong><code>dual_segments</code> subtitle collision:</strong> Restricted dash/quote splits to cross-script bilingual titles (eliminated <code>-another story-</code> &amp; <code>「マジカルミライ」</code> FPs).</li>
+        <li><strong>Generic track guard:</strong> Added <code>Opening / ボーナストラック / Overture</code> guard (&minus;20 FPs).</li>
+        <li><strong>Stage-1 version/stem bypass:</strong> Stems, covers, feats, lives now always hit the Cross-Encoder (&minus;17 FPs). Total held-out FPs dropped <strong>70%</strong> (<code>64 &rarr; 19</code>).</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- 6. LIVE MIGRATION STATUS -->
+  <h2><span class="num">6</span> Surgical Migration Status &amp; Next Steps</h2>
+  <div class="callout warn">
+    <strong>Current State (Live DB is still 100% untouched):</strong>
+    Running full-library snapshot verification on SSD copy <code>tempig/musiclib.v20-snapshot.db</code> (<code>task-812</code>, Jev disabled for $0 dry-run).
+    <ul>
+      <li><strong>Purged on snapshot:</strong> <code>34,986</code> heuristic <code>derived_from</code> + <code>5,815</code> violating heuristic <code>same_identity</code> rows (all <code>provider</code>, <code>manual</code>, <code>cleanup</code>, <code>jev</code>, and <code>enabled=0</code> tombstones preserved).</li>
+      <li><strong>Pass 1 DONE (13.3 min):</strong> Scored <code>3,826,992</code> pairs &rarr; ~10,700 soft merges, <code>15,865</code> DEFERs (0.4%).</li>
+      <li><strong>Pass 2 IN PROGRESS:</strong> Scoring <code>25,629</code> merged cluster views through the Cross-Encoder, followed automatically by <code>display_group</code> rebuild + <code>eval_regression.py</code>.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h3>Cutover Checklist (Only After All Ship Gates Pass on Snapshot)</h3>
+    <table>
+      <thead><tr><th>Step</th><th>Action</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>Pass 2 finishes &rarr; inspect <code>snapshot_health.json</code> (entry <code>161920</code> isolated, 0 groups &ge;50, depth &le;2, 0 undirected, top 20 groups clean)</td><td><span class="badge b-warn">RUNNING (task-812)</span></td></tr>
+        <tr><td>2</td><td>Decide Jev policy for live cutover (offline $0 vs Jev on uncached subset of DEFERs; $7.88 budget left)</td><td><span class="badge b-info">PENDING</span></td></tr>
+        <tr><td>3</td><td><code>VACUUM INTO</code> backup of live <code>~/.local/share/musiclib-rs/musiclib.db</code></td><td><span class="badge b-info">PENDING</span></td></tr>
+        <tr><td>4</td><td>Apply surgical migration + <code>softmatch --apply</code> on live DB, <code>nix build</code> <code>libinference.so</code>, point <code>~/.config/musiclib-rs/match.rhai</code> to v20</td><td><span class="badge b-info">PENDING</span></td></tr>
+        <tr><td>5</td><td><code>./dev restart musiclib</code> &amp; verify <code>http://localhost:4600/entry/161920</code></td><td><span class="badge b-info">PENDING</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- 7. FILE MAP -->
+  <h2><span class="num">7</span> Key Modified &amp; Added Files</h2>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3><code>learned-matcher/</code></h3>
+      <ul class="mono">
+        <li>inference/src/matcher/translit.rs <span class="muted">(Vibrato IPADIC + diff features)</span></li>
+        <li>inference/src/matcher/cross_encoder.rs <span class="muted">(BERT/XLM-R 3-head runtime)</span></li>
+        <li>inference/src/matcher/{features.rs,mod.rs} <span class="muted">(v20 schema/2 outputs)</span></li>
+        <li>inference/src/matcher_abi.rs <span class="muted">(C-ABI exports + HEAD_CROSS)</span></li>
+        <li>rhai/match.v20.rhai <span class="muted">(3-stage cascade policy)</span></li>
+        <li>rhai/jev/track_v22.json <span class="muted">(tightened Jev prompt)</span></li>
+        <li>train/{translit.py,build_v20_features.py,train_v20.py,bundle.py}</li>
+        <li>train/{export_v20_data.py,jev_teach_v20.py,synth_contrastive.py}</li>
+        <li>train/{colab_train_cross_encoder.py,eval_regression.py,migrate_v20_snapshot.py,score_heldout_csv.py}</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3><code>musiclib-rs/</code> &amp; Runtime Assets</h3>
+      <ul class="mono">
+        <li>src/pipeline/softmatch.rs <span class="muted">(EditionParents star-depth firewall + 25 unit tests)</span></li>
+        <li>data/learned-matcher/bundle/v20/ <span class="muted">(schema/2 bundle: v20 GBDT + CE + IPADIC + Vulkan enc)</span></li>
+        <li>data/learned-matcher/v20/cross_encoder/ <span class="muted">(trained weights + eval_report.json)</span></li>
+        <li>data/learned-matcher/v20/held_out_eval.jsonl <span class="muted">(376 manual/cleanup eval rows)</span></li>
+        <li>data/learned-matcher/v20/baseline_health.json <span class="muted">(pre-v20 DB health snapshot)</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <footer>
+    <span>Generated 2026-12-01 &middot; Softmatch v20 Rollout</span>
+    <span>All metrics verified directly from Rust unit tests, Colab <code>eval_report.json</code>, and SSD snapshot dry-runs.</span>
+  </footer>
+</div>
+</body>
+</html>

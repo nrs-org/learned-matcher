@@ -413,3 +413,34 @@ pub unsafe extern "C" fn inference_matcher_embed_batch(
         }
     }
 }
+
+/// Deterministic romaji & katakana-phonetic blocking keys for `title` as a JSON
+/// array of strings (`["rm:...", "ph:..."]`). Free with `inference_free_string`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inference_matcher_translit_keys(
+    h: *const Handle,
+    title: *const c_char,
+) -> *mut c_char {
+    let (Some(m), Some(title)) = (unsafe { read(h) }, unsafe { str_arg(title) }) else {
+        set_error("inference_matcher_translit_keys: null argument");
+        return std::ptr::null_mut();
+    };
+    to_c_json(&m.translit_keys(title))
+}
+
+/// Convert Japanese text (kanji+kana) to katakana reading via the loaded IPADIC
+/// dictionary. Free with `inference_free_string`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inference_matcher_to_kana(
+    h: *const Handle,
+    text: *const c_char,
+) -> *mut c_char {
+    let (Some(m), Some(text)) = (unsafe { read(h) }, unsafe { str_arg(text) }) else {
+        set_error("inference_matcher_to_kana: null argument");
+        return std::ptr::null_mut();
+    };
+    let kana = m.to_kana(text);
+    CString::new(kana.replace('\0', " "))
+        .unwrap_or_default()
+        .into_raw()
+}

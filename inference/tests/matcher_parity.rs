@@ -160,7 +160,7 @@ fn python_features(fx: &Fixture, row: &Value) -> Features {
     Features(
         feature_layout()
             .into_iter()
-            .map(|n| (n, by_name[n]))
+            .map(|n| (n, by_name.get(n).copied().unwrap_or(f64::NAN)))
             .collect(),
     )
 }
@@ -240,7 +240,7 @@ fn features_from_facts_match_python() {
             .zip(row["features"].as_array().unwrap().iter().map(val))
             .collect();
         for (name, got) in &f.0 {
-            let w = want[name];
+            let Some(&w) = want.get(name) else { continue };
             if !same(*got, w, 1e-5) {
                 let e = bad.entry(name).or_insert((0, String::new()));
                 e.0 += 1;
@@ -256,8 +256,10 @@ fn features_from_facts_match_python() {
         if v != row["verdict"].as_str().unwrap() {
             let diffs: Vec<String> =
                 f.0.iter()
-                    .filter(|(n, g)| !same(*g, want[n], 0.0))
-                    .map(|(n, g)| format!("{n} {g:.9} vs {:.9}", want[n]))
+                    .filter_map(|(n, g)| {
+                        let w = *want.get(n)?;
+                        (!same(*g, w, 0.0)).then(|| format!("{n} {g:.9} vs {w:.9}"))
+                    })
                     .collect();
             flips.push(format!(
                 "{} × {} {typ}: {} → {v} [{}]",

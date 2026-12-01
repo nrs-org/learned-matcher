@@ -30,6 +30,8 @@ matcher = [
     "dep:unicode-normalization",
     "dep:caseless",
     "dep:unicode-general-category",
+    "dep:vibrato",
+    "dep:zstd",
 ]
 
 # TypeSafe System One client (src/typesafe.rs): HTTP transport, retry,
@@ -65,6 +67,8 @@ serde = { version = "1", features = ["derive"], optional = true }
 unicode-normalization = { version = "0.1", optional = true }
 caseless = { version = "0.2", optional = true }
 unicode-general-category = { version = "1", optional = true }
+vibrato = { version = "0.5", optional = true }
+zstd = { version = "0.13", optional = true }
 
 # TypeSafe client (feature `typesafe`), same versions as the host.
 ureq = { version = "3.3.0", features = ["json"], optional = true }

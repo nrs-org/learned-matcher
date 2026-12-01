@@ -11,6 +11,10 @@ use super::text::{
     MARKER_NAMES, artist_core, artist_core_raw, bracket_contents, core_title, digits, has_cjk,
     is_generic_artist, is_placeholder, jacc, markers, norm, py_len, tokens, trigrams,
 };
+use super::translit::{
+    Transliterator, compact_alnum, dual_segments, is_katakana_heavy, is_latin_only,
+    is_token_order_inverted, kanji_set, levenshtein, phonetic_key,
+};
 
 pub const VIDEO_SOURCES: [&str; 4] = ["youtube", "nicovideo", "soundcloud", "bilibili"];
 pub const DIM: usize = 256;
@@ -398,10 +402,22 @@ pub struct Side {
     markers: HashSet<usize>,
     named_versions: HashSet<String>,
     cjk: f64,
+    /// Precomputed deterministic transliteration & diff data (v20).
+    dual_only_segments: HashSet<String>,
+    romaji_keys: HashSet<String>,
+    kata_phonetic_keys: HashSet<String>,
+    latin_phonetic_keys: HashSet<String>,
+    seg_compact: Vec<String>,
+    seg_tokens: Vec<Vec<String>>,
+    seg_kanji: Vec<HashSet<char>>,
 }
 
 impl Side {
     pub fn new<V: Vectors>(v: &View, vecs: &V) -> Self {
+        Self::new_with_translit(v, vecs, &Transliterator::kana_only())
+    }
+
+    pub fn new_with_translit<V: Vectors>(v: &View, vecs: &V, tr: &Transliterator) -> Self {
         let units = |ts: &mut dyn Iterator<Item = &String>| -> Vec<Vec<f64>> {
             ts.map(|t| unit64(vecs.vector(t))).collect()
         };
@@ -432,6 +448,46 @@ impl Side {
         };
         let artist_core_tri = artist_cores.iter().map(|x| trigrams(x)).collect();
         let (markers, named_versions) = markers(&v.names);
+        let credit_cores: HashSet<String> = v.artist_names.iter().map(|x| artist_core(x)).collect();
+        let mut all_segments: Vec<String> = Vec::new();
+        let mut dual_only_segments: HashSet<String> = HashSet::new();
+        for c in &cores {
+            if !all_segments.contains(c) {
+                all_segments.push(c.clone());
+            }
+        }
+        for raw in &v.names {
+            for seg in dual_segments(raw, &credit_cores) {
+                if !cores.contains(&seg) {
+                    dual_only_segments.insert(seg.clone());
+                }
+                if !all_segments.contains(&seg) {
+                    all_segments.push(seg);
+                }
+            }
+        }
+        let mut romaji_keys = HashSet::new();
+        let mut kata_phonetic_keys = HashSet::new();
+        let mut latin_phonetic_keys = HashSet::new();
+        let mut seg_compact = Vec::with_capacity(all_segments.len());
+        let mut seg_tokens = Vec::with_capacity(all_segments.len());
+        let mut seg_kanji = Vec::with_capacity(all_segments.len());
+        for seg in &all_segments {
+            let rk = tr.romaji_key(seg);
+            if rk.len() >= 2 {
+                romaji_keys.insert(rk);
+            }
+            if let Some(pk) = phonetic_key(seg) {
+                if is_katakana_heavy(seg) {
+                    kata_phonetic_keys.insert(pk);
+                } else if is_latin_only(seg) {
+                    latin_phonetic_keys.insert(pk);
+                }
+            }
+            seg_compact.push(compact_alnum(seg));
+            seg_tokens.push(tr.content_tokens(seg, &credit_cores));
+            seg_kanji.push(kanji_set(seg));
+        }
         Side {
             texts_u: units(&mut v.texts.iter()),
             names_u: if v.typ == "track" && !v.texts.is_empty() {
@@ -456,11 +512,18 @@ impl Side {
             artist_cores,
             artist_core_tri,
             generic,
-            credit_cores: v.artist_names.iter().map(|x| artist_core(x)).collect(),
+            credit_cores,
             placeholder: v.names.iter().any(|x| is_placeholder(&norm(x))),
             markers,
             named_versions,
             cjk: v.names.iter().filter(|x| has_cjk(x)).count() as f64 / v.names.len().max(1) as f64,
+            dual_only_segments,
+            romaji_keys,
+            kata_phonetic_keys,
+            latin_phonetic_keys,
+            seg_compact,
+            seg_tokens,
+            seg_kanji,
         }
     }
 }
@@ -788,5 +851,123 @@ pub fn pair_features_sides(a: &View, sa: &Side, b_: &View, sb: &Side) -> Feature
         .position(|t| *t == a.typ)
         .map_or(f64::NAN, |i| i as f64);
     f.push(("type_id", type_id));
+
+    // v20 deterministic transliteration, dual-title, and "alarming diff" features
+    let core_exact = sa.cores.intersection(&sb.cores).next().is_some();
+    let dual_segment_exact = !core_exact
+        && (sa
+            .dual_only_segments
+            .iter()
+            .any(|s| sb.cores.contains(s) || sb.dual_only_segments.contains(s))
+            || sb.dual_only_segments.iter().any(|s| sa.cores.contains(s)));
+    let translit_exact = sa
+        .romaji_keys
+        .intersection(&sb.romaji_keys)
+        .next()
+        .is_some();
+    let katakana_phonetic_exact = sa
+        .kata_phonetic_keys
+        .intersection(&sb.latin_phonetic_keys)
+        .next()
+        .is_some()
+        || sa
+            .latin_phonetic_keys
+            .intersection(&sb.kata_phonetic_keys)
+            .next()
+            .is_some();
+    let exact_core_any =
+        core_exact || dual_segment_exact || translit_exact || katakana_phonetic_exact;
+    let same_script = (sa.cjk >= 0.5) == (sb.cjk >= 0.5);
+    let title_regime = if exact_core_any {
+        0.0
+    } else if same_script {
+        1.0
+    } else {
+        2.0
+    };
+
+    // Best-aligned segment pair by minimum normalized edit distance
+    let mut best_edit_ratio = f64::INFINITY;
+    let mut best_edit_dist = f64::NAN;
+    let mut best_unmatched_tok_max = f64::NAN;
+    let mut best_unmatched_tok_sum = f64::NAN;
+    let mut best_unmatched_kanji_max = f64::NAN;
+    let mut any_strict_substring = false;
+    let mut any_order_inverted = false;
+
+    for (ia, comp_a) in sa.seg_compact.iter().enumerate() {
+        if comp_a.is_empty() {
+            continue;
+        }
+        let len_a = comp_a.chars().count();
+        for (ib, comp_b) in sb.seg_compact.iter().enumerate() {
+            if comp_b.is_empty() {
+                continue;
+            }
+            let len_b = comp_b.chars().count();
+            if comp_a != comp_b
+                && ((len_a >= 2 && comp_b.contains(comp_a.as_str()))
+                    || (len_b >= 2 && comp_a.contains(comp_b.as_str())))
+            {
+                any_strict_substring = true;
+            }
+            if is_token_order_inverted(&sa.seg_tokens[ia], &sb.seg_tokens[ib]) {
+                any_order_inverted = true;
+            }
+            let d = levenshtein(comp_a, comp_b);
+            let ratio = d as f64 / len_a.max(len_b).max(1) as f64;
+            if ratio < best_edit_ratio {
+                best_edit_ratio = ratio;
+                best_edit_dist = d as f64;
+                let ta: HashSet<&String> = sa.seg_tokens[ia].iter().collect();
+                let tb: HashSet<&String> = sb.seg_tokens[ib].iter().collect();
+                let ua = ta.difference(&tb).count();
+                let ub = tb.difference(&ta).count();
+                best_unmatched_tok_max = ua.max(ub) as f64;
+                best_unmatched_tok_sum = (ua + ub) as f64;
+                let ka = &sa.seg_kanji[ia];
+                let kb = &sb.seg_kanji[ib];
+                let uka = ka.difference(kb).count();
+                let ukb = kb.difference(ka).count();
+                best_unmatched_kanji_max = uka.max(ukb) as f64;
+            }
+        }
+    }
+    if !best_edit_ratio.is_finite() {
+        best_edit_ratio = f64::NAN;
+    }
+
+    let artists_known = !a.artists.is_empty() && !b_.artists.is_empty();
+    let artist_shared = !a.artists.is_disjoint(&b_.artists);
+    let credit_overlap = !a.artist_names.is_empty()
+        && !b_.artist_names.is_empty()
+        && sa
+            .credit_cores
+            .intersection(&sb.credit_cores)
+            .next()
+            .is_some();
+    let artist_enc = f
+        .iter()
+        .find(|(k, _)| *k == "artist_enc_max")
+        .map(|(_, v)| *v)
+        .unwrap_or(f64::NAN);
+    let artist_conflict = artists_known
+        && !artist_shared
+        && !credit_overlap
+        && (artist_enc.is_nan() || artist_enc < 0.75);
+
+    f.push(("translit_exact", b(translit_exact)));
+    f.push(("katakana_phonetic_exact", b(katakana_phonetic_exact)));
+    f.push(("dual_segment_exact", b(dual_segment_exact)));
+    f.push(("exact_core_any", b(exact_core_any)));
+    f.push(("title_regime", title_regime));
+    f.push(("unmatched_tok_max", best_unmatched_tok_max));
+    f.push(("unmatched_tok_sum", best_unmatched_tok_sum));
+    f.push(("unmatched_kanji_max", best_unmatched_kanji_max));
+    f.push(("is_strict_substring", b(any_strict_substring)));
+    f.push(("token_order_inverted", b(any_order_inverted)));
+    f.push(("core_edit_dist", best_edit_dist));
+    f.push(("core_edit_ratio", best_edit_ratio));
+    f.push(("artist_conflict", b(artist_conflict)));
     Features(f)
 }
